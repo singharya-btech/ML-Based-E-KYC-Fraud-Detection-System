@@ -104,8 +104,6 @@ spec:
           volumeMounts:
             - name: session-data
               mountPath: /app/data
-            - name: logs
-              mountPath: /app/logs
             - name: tmp
               mountPath: /tmp
           securityContext:
@@ -115,11 +113,11 @@ spec:
               drop: ["ALL"]
           resources:
             requests:
-              cpu: 100m
-              memory: 192Mi
+              cpu: 50m
+              memory: 64Mi
             limits:
-              cpu: 750m
-              memory: 512Mi
+              cpu: 500m
+              memory: 256Mi
           startupProbe:
             httpGet:
               path: /health
@@ -140,8 +138,6 @@ spec:
         - name: session-data
           persistentVolumeClaim:
             claimName: ekyc-session-data
-        - name: logs
-          emptyDir: {}
         - name: tmp
           emptyDir: {}
 ---
@@ -184,17 +180,17 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containers:
-        - name: streamlit
+        - name: web
           image: ekyc-frontend:local
           imagePullPolicy: IfNotPresent
-          command: ["python", "-m", "streamlit"]
+          command: ["python", "-m", "uvicorn"]
           args:
-            - run
-            - app.py
-            - --server.address=0.0.0.0
-            - --server.port=8501
-            - --server.headless=true
-            - --browser.gatherUsageStats=false
+            - app:app
+            - --host
+            - 0.0.0.0
+            - --port
+            - "8501"
+            - --no-server-header
           ports:
             - name: http
               containerPort: 8501
@@ -210,8 +206,6 @@ spec:
                   name: ekyc-secrets
                   key: APP_API_TOKEN
           volumeMounts:
-            - name: logs
-              mountPath: /app/logs
             - name: tmp
               mountPath: /tmp
           securityContext:
@@ -221,30 +215,28 @@ spec:
               drop: ["ALL"]
           resources:
             requests:
-              cpu: 100m
-              memory: 192Mi
+              cpu: 50m
+              memory: 48Mi
             limits:
-              cpu: 750m
-              memory: 768Mi
+              cpu: 500m
+              memory: 128Mi
           startupProbe:
             httpGet:
-              path: /_stcore/health
+              path: /health
               port: http
             periodSeconds: 5
-            failureThreshold: 36
+            failureThreshold: 12
           readinessProbe:
             httpGet:
-              path: /_stcore/health
+              path: /health
               port: http
             periodSeconds: 10
           livenessProbe:
             httpGet:
-              path: /_stcore/health
+              path: /health
               port: http
             periodSeconds: 20
       volumes:
-        - name: logs
-          emptyDir: {}
         - name: tmp
           emptyDir: {}
 ---

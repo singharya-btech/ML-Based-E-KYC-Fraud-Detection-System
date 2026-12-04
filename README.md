@@ -2,13 +2,13 @@
 
 # E-KYC Website Integration (India)
 
-This project delegates customer identity checks to Digio DigiKYC. Streamlit starts a request through FastAPI, the customer completes Digio's hosted KYC flow, and the website reads the final provider status. The app does not locally compare faces or store uploaded documents/face templates.
+This project delegates customer identity checks to Digio DigiKYC. A lightweight Starlette web frontend starts a request through FastAPI, the customer completes Digio's hosted KYC flow, and the website reads the final provider status. The app does not locally compare faces or store uploaded documents/face templates.
 
 ## Digio Setup
 
 1. Obtain Digio sandbox client credentials and enable DigiStudio/DigiKYC for your account.
 2. Create PAN and Aadhaar workflow templates in DigiStudio. Configure the required document verification, selfie face match, liveness checks, reviewer/approval rules, and retention policy. Put each exact template name in `.env`.
-3. Copy `.env.example` to `.env` and set the sandbox credentials, both template names, and fresh random values for `APP_API_TOKEN` and `DIGIO_WEBHOOK_SECRET`. Keep `.env` private; it is git-ignored. Do not put credentials in Streamlit widgets or browser JavaScript.
+3. Copy `.env.example` to `.env` and set the sandbox credentials, both template names, and fresh random values for `APP_API_TOKEN` and `DIGIO_WEBHOOK_SECRET`. Keep `.env` private; it is git-ignored. Do not put credentials in frontend HTML or browser JavaScript.
 4. Configure a DigiStudio webhook group to call `https://<your-public-api-host>/api/kyc/webhooks/digio`, set its secret to the same `DIGIO_WEBHOOK_SECRET`, and enable KYC request events. Digio signs the raw JSON body with HMAC-SHA256 in `X-Digio-Checksum`.
 5. Test using sandbox credentials first. Digio's sandbox API is `https://ext.digio.in:444`; production is `https://api.digio.in`. The environment is selected by `DIGIO_ENV`.
 
@@ -23,10 +23,10 @@ Digio's official references:
 
 ## Run Locally
 
-Use one virtual environment for both Streamlit and FastAPI:
+Use one virtual environment for both the web frontend and FastAPI:
 
 ```powershell
-py -3.10 -m venv .venv
+py -3.13 -m venv .venv
 \.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 Copy-Item .env.example .env
@@ -40,11 +40,11 @@ In the first terminal, start FastAPI:
 python -m uvicorn api.main:app --host 127.0.0.1 --port 8000
 ```
 
-In a second terminal, activate the same `.venv` and start Streamlit:
+In a second terminal, activate the same `.venv` and start the web frontend:
 
 ```powershell
 \.venv\Scripts\Activate.ps1
-python -m streamlit run app.py
+python -m uvicorn app:app --host 127.0.0.1 --port 8501
 ```
 
 The UI opens at `http://localhost:8501`. FastAPI listens only on loopback in this local example. For a deployed site, expose FastAPI only behind HTTPS and a trusted reverse proxy; use deployment secret storage, not a committed `.env`.
@@ -81,7 +81,7 @@ docker compose -f compose.yaml ps
 docker compose -f compose.yaml logs -f backend frontend
 ```
 
-Local URLs: Streamlit `http://localhost:8501`, FastAPI health `http://localhost:8000/health`, Swagger `http://localhost:8000/docs` is disabled in the Compose backend, and Prometheus `http://localhost:9090`. The backend database and Prometheus TSDB use named Docker volumes. Stop the stack with `docker compose -f compose.yaml down`; add `-v` only if you intentionally want to delete those volumes and their records.
+Local URLs: Web UI `http://localhost:8501`, FastAPI health `http://localhost:8000/health`, Swagger `http://localhost:8000/docs` is disabled in the Compose backend, and Prometheus `http://localhost:9090`. The backend database and Prometheus TSDB use named Docker volumes. Stop the stack with `docker compose -f compose.yaml down`; add `-v` only if you intentionally want to delete those volumes and their records.
 
 ## Kubernetes
 

@@ -1,6 +1,6 @@
-streamlit
 fastapi
-uvicorn[standard]
+starlette
+uvicorn
 httpx
 python-dotenv
 prometheus-fastapi-instrumentator

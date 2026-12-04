@@ -1,111 +1,104 @@
-import os
+"""Lightweight ASGI frontend gateway for Digio's hosted E-KYC flow."""
+
+import json
 import logging
-import streamlit as st
+import secrets
 from pathlib import Path
+
 from dotenv import load_dotenv
-from api.launch_component import build_digio_component
-from api.streamlit_client import KycGatewayError, create_session, get_session_status
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, JSONResponse
+from starlette.routing import Route
+
+from api.frontend_ui import render_kyc_page
+from api.gateway_client import KycGatewayError, create_session, get_session_status
 
 load_dotenv(Path(__file__).resolve().parent / ".env", override=False)
 
-logging_str = "[%(asctime)s: %(levelname)s: %(module)s]: %(message)s"
-log_dir = "logs"
-os.makedirs(log_dir, exist_ok=True)
-logging.basicConfig(filename=os.path.join(log_dir,"ekyc_logs.log"), level=logging.INFO, format=logging_str, filemode="a")
+logging.basicConfig(
+    level=logging.INFO,
+    format="[%(asctime)s: %(levelname)s: %(module)s]: %(message)s",
+)
+
+_MAX_REQUEST_BYTES = 8 * 1024
+_ALLOWED_DOCUMENT_TYPES = {"PAN", "AADHAAR"}
 
 
-# Set and Edit  wider (width) page of a layout
-def wider_page():
-    max_width_str = "max-width: 1200px;"
-    st.markdown(
-        f"""
-        <style>
-            .reportview-container .main .block-container{{ {max_width_str} }}
-        </style>
-        """,
-        unsafe_allow_html=True,
+async def index(_request: Request) -> HTMLResponse:
+    nonce = secrets.token_urlsafe(16)
+    csp = (
+        f"default-src 'self'; "
+        f"script-src 'nonce-{nonce}' https://ext.digio.in https://app.digio.in; "
+        f"style-src 'self' 'unsafe-inline'; "
+        f"img-src 'self' data: https://*.digio.in; "
+        f"font-src 'self' data: https://*.digio.in; "
+        f"frame-src https://*.digio.in; "
+        f"connect-src 'self' https://*.digio.in; "
+        f"object-src 'none'; "
+        f"base-uri 'none'; "
+        f"form-action 'self'"
     )
-    logging.info("Page layout set to wider configuration.")
-
-# Used for Customized Streamlit theme (Frontend Only)
-def set_custom_theme():
-    st.markdown(
-        """
-        <style>
-            body {
-                background-color: #f0f2f6; /* Set background color */
-                color: #333333; /* Set text color */
-            }
-            .sidebar .sidebar-content {
-                background-color: #ffffff; /* Set sidebar background color */
-            }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
-    logging.info("Custom theme applied to Streamlit app.")
-
-
-# Sidebar Menu Content
-def sidebar_section():
-    st.sidebar.title("Select ID Card Type")
-    option = st.sidebar.selectbox("ID card type", ("PAN", "AADHAR"))
-    logging.info(f"ID card type selected: {option}")
-    return option
-
-# Header Content
-def header_section(option):
-    if option == "AADHAR":
-        st.title("Registration Using Aadhar Card")
-        logging.info("Header set for Aadhar Card registration.")
-    elif option == "PAN":
-        st.title("Registration Using PAN Card")
-        logging.info("Header set for PAN Card registration.")
-
-
-def main():
-    wider_page()
-    set_custom_theme()
-    st.title("Identity Verification")
-    st.caption("Verification is completed in Digio's hosted KYC flow.")
-    document_type = st.selectbox("Document type", ("PAN", "AADHAAR"))
-    customer_identifier = st.text_input("Email or mobile number")
-    consent = st.checkbox(
-        "I consent to Digio processing my identity document and selfie for this KYC request. "
-        "The website will receive the verification status, not retain my uploaded images."
+    return HTMLResponse(
+        render_kyc_page(nonce),
+        headers={
+            "Content-Security-Policy": csp,
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+            "Referrer-Policy": "no-referrer",
+            "Cache-Control": "no-store",
+        },
     )
 
-    if st.button(
-        "Start secure verification",
-        type="primary",
-        disabled=not customer_identifier.strip() or not consent,
-    ):
-        try:
-            session = create_session(customer_identifier.strip(), document_type)
-            st.session_state["digio_kyc_session"] = session
-            st.success("Verification request created. Continue in Digio's secure flow below.")
-        except KycGatewayError as exc:
-            logging.warning("Could not start Digio KYC session: %s", exc)
-            st.error(str(exc))
 
-    session = st.session_state.get("digio_kyc_session")
-    if session:
-        st.components.v1.html(build_digio_component(session), height=150, scrolling=False)
-        if st.button("Refresh verification status"):
-            try:
-                status = get_session_status(session["session_id"])
-                if status["verified"]:
-                    st.success("Digio has approved this verification.")
-                elif status["final"]:
-                    st.error(f"Digio verification status: {status['status']}.")
-                else:
-                    st.info("Digio is still processing. Refresh again in a moment.")
-            except KycGatewayError as exc:
-                st.error(str(exc))
+async def health(_request: Request) -> JSONResponse:
+    return JSONResponse({"status": "ok"})
 
-        if st.button("Start a different verification"):
-            del st.session_state["digio_kyc_session"]
-            st.rerun()
 
-if __name__ == "__main__":
-    main()
+async def api_create_session(request: Request) -> JSONResponse:
+    body = await request.body()
+    if len(body) > _MAX_REQUEST_BYTES:
+        return JSONResponse({"detail": "Request payload is too large"}, status_code=413)
+    try:
+        payload = json.loads(body)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JSONResponse({"detail": "Invalid JSON payload"}, status_code=400)
+    if not isinstance(payload, dict):
+        return JSONResponse({"detail": "Invalid JSON payload"}, status_code=400)
+
+    customer_identifier = payload.get("customer_identifier")
+    document_type = payload.get("document_type")
+    consent = payload.get("consent")
+
+    if not isinstance(customer_identifier, str) or not customer_identifier.strip():
+        return JSONResponse({"detail": "Enter a valid email address or phone number"}, status_code=422)
+    if document_type not in _ALLOWED_DOCUMENT_TYPES:
+        return JSONResponse({"detail": "Document type must be PAN or AADHAAR"}, status_code=422)
+    if consent is not True:
+        return JSONResponse({"detail": "Explicit KYC consent is required"}, status_code=400)
+
+    try:
+        session = await create_session(customer_identifier.strip(), document_type)
+    except KycGatewayError as exc:
+        logging.warning("Could not start Digio KYC session: %s", exc)
+        return JSONResponse({"detail": str(exc)}, status_code=exc.status_code)
+    return JSONResponse(session)
+
+
+async def api_read_session(request: Request) -> JSONResponse:
+    session_id = request.path_params["session_id"]
+    try:
+        status = await get_session_status(session_id)
+    except KycGatewayError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=exc.status_code)
+    return JSONResponse(status)
+
+
+app = Starlette(
+    routes=[
+        Route("/", index, methods=["GET"]),
+        Route("/health", health, methods=["GET"]),
+        Route("/api/sessions", api_create_session, methods=["POST"]),
+        Route("/api/sessions/{session_id}", api_read_session, methods=["GET"]),
+    ]
+)
